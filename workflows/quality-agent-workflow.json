@@ -1,0 +1,328 @@
+{
+  "name": "Quality Assurance Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "quality-check",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-1",
+      "name": "Webhook - Quality Check",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "jsonParameters": true,
+        "options": {},
+        "method": "POST",
+        "body": "{\n  \"model\": \"gpt-4-vision-preview\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"text\",\n          \"text\": \"Analyze this automotive component image for defects. Identify: surface flaws, dimensional issues, assembly errors. Provide response in JSON format with: defect_found (boolean), defect_type (string), severity (1-10), confidence (0-1), description (string).\"\n        },\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{$json.image_url}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"max_tokens\": 500,\n  \"response_format\": { \"type\": \"json_object\" }\n}"
+      },
+      "id": "http-openai-1",
+      "name": "OpenAI Vision Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract structured data from AI response\nconst aiResponse = JSON.parse($input.item.json.choices[0].message.content);\nconst componentData = $node['Webhook - Quality Check'].json;\n\nreturn {\n  json: {\n    component_id: componentData.component_id,\n    defect_found: aiResponse.defect_found,\n    defect_type: aiResponse.defect_type || 'none',\n    severity: aiResponse.severity || 0,\n    confidence: aiResponse.confidence,\n    description: aiResponse.description,\n    production_line: componentData.production_line,\n    operator_id: componentData.operator_id,\n    timestamp: componentData.timestamp,\n    inspection_timestamp: new Date().toISOString(),\n    image_url: componentData.image_url\n  }\n};"
+      },
+      "id": "function-parse-1",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.defect_found}}",
+              "value2": true
+            }
+          ],
+          "number": [
+            {
+              "value1": "={{$json.severity}}",
+              "operation": "larger",
+              "value2": 6
+            }
+          ]
+        },
+        "combineOperation": "all"
+      },
+      "id": "if-severity-1",
+      "name": "Check Severity",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "channel": "#quality-alerts",
+        "text": "🚨 HIGH SEVERITY DEFECT DETECTED\\n\\nComponent: {{$json.component_id}}\\nLine: {{$json.production_line}}\\nOperator: {{$json.operator_id}}\\nDefect Type: {{$json.defect_type}}\\nSeverity: {{$json.severity}}/10\\nConfidence: {{$json.confidence}}\\n\\nDescription: {{$json.description}}\\n\\n⚠️ ACTION REQUIRED: Please review immediately\\nImage: {{$json.image_url}}",
+        "otherOptions": {}
+      },
+      "id": "slack-alert-1",
+      "name": "Slack Alert - High Severity",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1050, 200],
+      "credentials": {
+        "slackApi": {
+          "id": "1",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "application": "YOUR_AIRTABLE_BASE_ID",
+        "table": "Defects",
+        "options": {},
+        "additionalFields": {
+          "fields": {
+            "property": [
+              {
+                "key": "Component_ID",
+                "value": "={{$json.component_id}}"
+              },
+              {
+                "key": "Defect_Type",
+                "value": "={{$json.defect_type}}"
+              },
+              {
+                "key": "Severity",
+                "value": "={{$json.severity}}"
+              },
+              {
+                "key": "Confidence",
+                "value": "={{$json.confidence}}"
+              },
+              {
+                "key": "Description",
+                "value": "={{$json.description}}"
+              },
+              {
+                "key": "Production_Line",
+                "value": "={{$json.production_line}}"
+              },
+              {
+                "key": "Operator_ID",
+                "value": "={{$json.operator_id}}"
+              },
+              {
+                "key": "Status",
+                "value": "PENDING_REVIEW"
+              },
+              {
+                "key": "Timestamp",
+                "value": "={{$json.timestamp}}"
+              },
+              {
+                "key": "Image_URL",
+                "value": "={{$json.image_url}}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "airtable-defect-1",
+      "name": "Log Defect to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [1050, 300],
+      "credentials": {
+        "airtableApi": {
+          "id": "2",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "application": "YOUR_AIRTABLE_BASE_ID",
+        "table": "Quality_Inspections",
+        "options": {},
+        "additionalFields": {
+          "fields": {
+            "property": [
+              {
+                "key": "Component_ID",
+                "value": "={{$json.component_id}}"
+              },
+              {
+                "key": "Status",
+                "value": "PASS"
+              },
+              {
+                "key": "Production_Line",
+                "value": "={{$json.production_line}}"
+              },
+              {
+                "key": "Operator_ID",
+                "value": "={{$json.operator_id}}"
+              },
+              {
+                "key": "Timestamp",
+                "value": "={{$json.timestamp}}"
+              },
+              {
+                "key": "Inspection_Timestamp",
+                "value": "={{$json.inspection_timestamp}}"
+              },
+              {
+                "key": "Confidence",
+                "value": "={{$json.confidence}}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "airtable-pass-1",
+      "name": "Log Pass to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [1050, 400],
+      "credentials": {
+        "airtableApi": {
+          "id": "2",
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "id": "response-1",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1250, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Quality Check": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Vision Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Vision Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Check Severity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Severity": {
+      "main": [
+        [
+          {
+            "node": "Slack Alert - High Severity",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Defect to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Pass to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Alert - High Severity": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Defect to Airtable": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Pass to Airtable": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-11-29T00:00:00.000Z",
+  "versionId": "1"
+}
